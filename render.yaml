@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: mafia-game
+    runtime: python
+    plan: free
+    buildCommand: "echo ok"
+    startCommand: "python mafia_server.py"
