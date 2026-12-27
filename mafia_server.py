@@ -6,6 +6,7 @@ import os
 import random
 import socket
 import threading
+import traceback
 import time
 from urllib.parse import parse_qs, urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,7 +15,8 @@ KILLER, DOCTOR, SNIPER, CITIZEN = "القاتل", "الدكتور", "القنا�
 DETECTIVE, JESTER, MAYOR, GUARD = "المحقق", "المهرج", "العمدة", "الحارس"
 PORT = int(os.environ.get("PORT", 8000))
 ONLINE = "PORT" in os.environ  # يعمل على منصة سحابية
-PAGES = [("roles", "🎭 الأدوار"), ("rules", "📜 القواعد"), ("fun", "✨ التجربة والتسلية")]
+PAGES = [("roles", "🎭 الأدوار"), ("rules", "📜 القواعد"), ("fun", "✨ التجربة والتسلية"),
+         ("players", "👥 اللاعبون")]
 TOGGLES = {
     "roles": [("killers", "عدد القتلة"), ("doctor", "الدكتور"), ("sniper", "القناص"),
               ("detective", "المحقق"), ("jester", "المهرج"), ("mayor", "العمدة"),
@@ -121,6 +123,8 @@ class Game:
 class Room:
     def __init__(self, code=""):
         self.code, self.last = code, time.time()
+        self.banned = set()  # أجهزة أخرجها المضيف
+        self.seen, self.menu_phase = {}, ""
         self.players = {}  # رمز الجهاز: الاسم (الأول هو المضيف)
         self.cfg = {"killers": 1, "sniper": False, "reveal": True, "reveal_night": True, "minutes": 3,
                     "detective": False, "jester": False, "mayor": False, "events": False,
@@ -139,7 +143,9 @@ class Room:
 
     def join(self, token, value):
         """يعيد نص الخطأ، أو "" عند النجاح."""
-        name = value.strip()[:15]
+        name = " ".join("".join(ch for ch in value if ch.isprintable()).split())[:15]
+        if token in self.banned:
+            return "أخرجك المضيف من هذه الغرفة"
         if token in self.players:
             return ""
         if self.phase != "lobby":
@@ -155,12 +161,30 @@ class Room:
         if len(self.players) >= 15:
             return "الغرفة ممتلئة"
         self.players[token] = name
+        self.seen[token] = time.time()
         return ""
+
+    def host_absent(self):
+        """المضيف لم يتصل منذ 45 ثانية."""
+        return bool(self.players) and time.time() - self.seen.get(next(iter(self.players)), 0) > 45
 
     def sound(self, *names, say=""):
         self.news = {"id": self.news["id"] + 1, "sounds": list(names), "say": say}
 
     def settings_ui(self, say, btn, c, in_game):
+        if self.page in ("confirm_restart", "confirm_end"):
+            say("هل أنت متأكد؟ سيتأثر جميع اللاعبين", "#f4a261")
+            btn("نعم، تأكيد", "restart" if self.page == "confirm_restart" else "end", "", "#e63946")
+            btn("إلغاء", "page", "main", "#6c757d")
+            return
+        if self.page == "players":
+            others = list(self.players.items())[1:]  # الأول هو المضيف
+            if not others:
+                say("لا يوجد لاعبون آخرون في الغرفة")
+            for _, n in others:
+                btn(f"🚫 إخراج {n}", "kick", n, "#c1121f")
+            btn("رجوع", "page", "main", "#6c757d")
+            return
         if self.page != "main":
             if in_game and self.page == "roles":
                 say("تغيير الأدوار يسري على الجولة القادمة", "#f4a261")
@@ -174,16 +198,24 @@ class Room:
             btn("رجوع", "page", "main", "#6c757d")
             return
         for key, label in PAGES:
-            btn(label, "page", key, "#2a9d8f")
+            if key != "players" or not in_game:  # الطرد قبل بدء اللعبة فقط
+                btn(label, "page", key, "#2a9d8f")
         if in_game:
+            btn("🔄 إعادة اللعبة بأدوار جديدة", "page", "confirm_restart", "#f4a261")
+            btn("⏹ إنهاء اللعبة والعودة لغرفة الانتظار", "page", "confirm_end", "#f4a261")
             btn("▶ رجوع إلى اللعبة", "menu", "close", "#e63946")
         elif len(self.players) >= 4:
             btn("ابدأ اللعبة", "start", color="#e63946")
         else:
             say("تحتاج إلى 4 لاعبين على الأقل")
+        btn("🚪 خروج من الغرفة", "leave", "", "#6c757d")
 
     def view(self, token):
         lines, buttons, board = [], [], []
+        if token in self.players:
+            self.seen[token] = time.time()
+        if self.menu and self.phase != self.menu_phase:
+            self.menu = False  # تُغلق القائمة عند انتقال اللعبة إلى مرحلة جديدة
         v = {"phase": self.phase, "lines": lines, "buttons": buttons,
              "board": board, "news": self.news, "left": None,
              "secret": [], "role": None, "narrator": False, "vibrate": False,
@@ -197,7 +229,7 @@ class Room:
 
         name = self.players.get(token)
         if not name:
-            v["phase"] = "join" if self.phase == "lobby" else "busy"
+            v["phase"] = "kicked" if token in self.banned else "join" if self.phase == "lobby" else "busy"
             if self.phase != "lobby":
                 for n in self.players.values():
                     btn(n, "join", n)
@@ -219,6 +251,9 @@ class Room:
                 self.settings_ui(say, btn, c, False)
             else:
                 say("بانتظار المضيف...")
+                if self.host_absent():
+                    btn("👑 المضيف غائب، استلم الإدارة", "claim_host", "", "#f4a261")
+                btn("🚪 خروج من الغرفة", "leave", "", "#6c757d")
             return v
         role = g.roles[name]
         alive = name in g.alive
@@ -314,6 +349,7 @@ class Room:
             for text, color in self.report:
                 say(text, color)
             if self.phase == "day":
+                say(f"👥 الأحياء ({len(g.alive)}): " + "، ".join(g.alive), "#8ecae6")
                 if c["questions"] and self.question:
                     say("💬 " + self.question, "#8ecae6")
                 if c["minutes"]:
@@ -330,6 +366,8 @@ class Room:
                         btn(("✔ " if mine else "") + (n or "لا أحد"), "vote", n,
                             "#e63946" if mine else "#3d5a80")
                 say(f"صوّت {len(self.votes)} من {len(g.alive)}")
+                if len(self.votes) >= len(g.alive):
+                    say("✅ صوّت الجميع، يمكن للمضيف إغلاق التصويت", "#ffd166")
                 if host:
                     btn("إغلاق التصويت", "close", color="#f4a261")
             else:  # نتيجة التصويت أو الكلمة الأخيرة
@@ -353,6 +391,10 @@ class Room:
                 self.settings_ui(say, btn, c, True)
             else:
                 btn("⚙ الإعدادات", "menu", "open", "#6c757d")
+        if not host and self.host_absent():
+            btn("👑 المضيف غائب، استلم الإدارة", "claim_host", "", "#f4a261")
+        if not (host and self.menu):  # للمضيف داخل القائمة زر الخروج موجود فيها
+            btn("🚪 خروج من الغرفة", "leave", "", "#6c757d")
         return v
 
     def act(self, token, action, value):
@@ -374,10 +416,24 @@ class Room:
             else:
                 c[value] = not c[value]
         elif action == "start":
-            names = list(self.players.values())
-            killers = min(c["killers"], (len(names) - 1) // 2)
-            extras = [r for k, r in (("detective", DETECTIVE), ("jester", JESTER), ("mayor", MAYOR), ("guard", GUARD)) if c[k]]
-            self.game, self.phase, self.done = Game(names, killers, c["sniper"], extras, c["doctor"]), "role", set()
+            self.start_game()
+        elif action == "restart":
+            if len(self.players) >= 4:
+                self.menu = False
+                self.start_game()
+        elif action == "end":
+            self.reset()
+        elif action == "kick" and self.phase == "lobby":
+            for t, n in list(self.players.items())[1:]:
+                if n == value:
+                    del self.players[t]
+                    self.banned.add(t)
+        elif action == "claim_host" and self.host_absent():
+            mine = self.players.pop(token)
+            self.players = {token: mine, **self.players}
+        elif action == "leave":
+            if self.phase == "lobby":
+                self.players.pop(token, None)
         elif action == "again":
             self.reset()
         elif action == "ready":
@@ -402,7 +458,7 @@ class Room:
         elif action == "page":
             self.page = value
         elif action == "menu":
-            self.menu, self.page = value == "open", "main"
+            self.menu, self.page, self.menu_phase = value == "open", "main", self.phase
         elif action == "say":
             self.say(name, value.strip()[:80])
         else:
@@ -458,6 +514,14 @@ class Room:
         self.phase = "day"
         if g.winner():
             self.finish_game()
+
+    def start_game(self):
+        c = self.cfg
+        names = list(self.players.values())
+        killers = min(c["killers"], (len(names) - 1) // 2)
+        extras = [r for k, r in (("detective", DETECTIVE), ("jester", JESTER), ("mayor", MAYOR), ("guard", GUARD)) if c[k]]
+        self.game, self.phase, self.done = Game(names, killers, c["sniper"], extras, c["doctor"]), "role", set()
+        self.out, self.report, self.scored, self.night_deadline = None, [], False, 0
 
     def say(self, name, text):
         if not text:
@@ -556,10 +620,15 @@ button{color:#fff;font-weight:bold}p,.row{background:#ffffff14;border-radius:10p
 background:#ffffff14;animation:flip .5s}@keyframes flip{from{transform:rotateY(90deg)}}
 .back{border-color:#ffd166;background:repeating-linear-gradient(45deg,#3d1a5f,#3d1a5f 10px,#2b1a3f 10px,#2b1a3f 20px)}svg{max-width:100%;display:block;margin:auto}
 button{box-shadow:0 4px 0 #0005}</style>
-<div id="clock"></div><div id="app"></div><script>
+<div id="net" style="display:none;background:#c1121f;color:#fff;padding:6px;position:sticky;top:0;z-index:9">⚠ انقطع الاتصال، نحاول من جديد...</div><div id="clock"></div><div id="app"></div><script>
 let token = sessionStorage.getItem("t") || Math.random().toString(36).slice(2);
 sessionStorage.setItem("t", token);
-let room = sessionStorage.getItem("r") || "";
+let room = sessionStorage.getItem("r") || "", notice = "", pollSeq = 0, applied = 0, netFail = 0, wl = null;
+function ls(k){ try { return localStorage.getItem(k) || ""; } catch(e) { return ""; } }
+async function keepAwake(){  // يمنع انطفاء الشاشة أثناء اللعب
+  try { if(navigator.wakeLock && !wl){ wl = await navigator.wakeLock.request("screen"); wl.addEventListener("release", () => { wl = null; }); } } catch(e) {}
+}
+document.addEventListener("visibilitychange", () => { if(document.visibilityState === "visible"){ keepAwake(); poll(); } });
 const K="القاتل", D="الدكتور", S="القناص", C="مواطن";
 const svg = (body, h=130) => `<svg viewBox="0 0 200 ${h}" width="260">${body}</svg>`;
 const person = (coat, extra) => svg(`<circle cx="100" cy="65" r="62" fill="#ffffff14"/>
@@ -591,6 +660,7 @@ function city(day){
 }
 
 let last = "", news = null, audio, flipped = false, lastPhase = "";
+const HINT = {};
 const COLORS = {[K]:"#e63946", [D]:"#2a9d8f", [S]:"#f4a261", [C]:"#8ecae6", [T]:"#c9a227", [J]:"#c77dff", [M]:"#ffd166", [GD]:"#6d9dc5"};
 function flip(){ flipped = !flipped; last = ""; poll(); }
 function roleCard(v){
@@ -598,6 +668,7 @@ function roleCard(v){
     <b>بطاقتي</b><br><small>اضغط لكشف الاسم والدور</small></div>`;
   return `<div class="card" style="border-color:${COLORS[v.role]}" onclick="flip()">${ART[v.role]}
     <b>${esc(v.me)}</b><h2 style="color:${COLORS[v.role]};font-size:34px;margin:4px">${esc(v.role)}</h2>
+    <small>${esc(HINT[v.role] || "")}</small>
     ${v.secret.map(l => "<p>" + esc(l) + "</p>").join("")}<small>اضغط على البطاقة لإخفائها</small></div>`;
 }
 const esc = s => String(s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
@@ -614,7 +685,11 @@ function play(names){
 }
 document.addEventListener("click", () => {
   audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume();
+  keepAwake();
 });
+Object.assign(HINT, {[K]:"اقتل المواطنين دون أن يكتشفك أحد", [D]:"عالج لاعباً كل ليلة لتنقذه",
+  [S]:"رصاصة واحدة: أصب قاتلاً وإلا خرجت معه", [C]:"اكشف القتلة بالنقاش والتصويت",
+  [T]:"تحقق كل ليلة من لاعب", [J]:"أقنعهم بإخراجك فتفوز وحدك", [M]:"صوتك يُعدّ بصوتين", [GD]:"احمِ لاعباً من القتل والإسكات"});
 function sendMsg(){
   const m = document.getElementById("msg");
   if(m.value.trim()){ send({action:"say", value:m.value}); m.value = ""; }
@@ -623,6 +698,7 @@ async function send(data){
   await fetch("/", {method:"POST", body:JSON.stringify({token, room, ...data})}); poll();
 }
 async function enter(create){
+  notice = "";
   const box = document.getElementById("err");
   box.textContent = "جارٍ الدخول...";
   try {
@@ -631,14 +707,31 @@ async function enter(create){
       action:create ? "create" : "join", value:document.getElementById("name").value})});
     const d = await r.json();
     box.textContent = d.error || "";
-    if(!d.error && d.code){ room = d.code; sessionStorage.setItem("r", room); }
+    if(!d.error && d.code){
+      room = d.code; sessionStorage.setItem("r", room);
+      try { localStorage.setItem("nm", document.getElementById("name").value); } catch(e) {}
+    }
   } catch(e) { box.textContent = "تعذّر الاتصال بالخادم، تأكد من الشبكة"; }
   poll();
 }
+async function leave(){
+  try { await fetch("/", {method:"POST", body:JSON.stringify({token, room, action:"leave", value:""})}); } catch(e) {}
+  room = ""; sessionStorage.removeItem("r"); last = ""; poll();
+}
 async function poll(){
+  const mySeq = ++pollSeq, used = room;
   let v;
-  try { v = await (await fetch("/state?t=" + token + "&r=" + room)).json(); } catch(e) { return; }
-  if(v.phase === "home" && room){ room = ""; sessionStorage.removeItem("r"); }
+  try {
+    v = await (await fetch("/state?t=" + token + "&r=" + used)).json();
+    netFail = 0; document.getElementById("net").style.display = "none";
+  } catch(e) { if(++netFail >= 3) document.getElementById("net").style.display = "block"; return; }
+  if(used !== room || mySeq < applied) return;  // رد قديم لا يُعتمد
+  applied = mySeq;
+  if(v.phase === "kicked"){ notice = "أخرجك المضيف من الغرفة"; room = ""; sessionStorage.removeItem("r"); }
+  if(v.phase === "home" && room){
+    notice = "الغرفة لم تعد موجودة، ربما أعاد الخادم التشغيل. أنشئ غرفة جديدة أو ادخل برقم آخر";
+    room = ""; sessionStorage.removeItem("r");
+  }
   document.getElementById("clock").textContent = v.left === null ? "" :
     Math.floor(v.left/60) + ":" + String(v.left%60).padStart(2,"0");
   if(news !== null && v.news.id !== news){
@@ -654,14 +747,20 @@ async function poll(){
   if(key === last) return;
   last = key;
   const app = document.getElementById("app");
-  if(["home", "join", "busy"].includes(v.phase)){
+  if(["home", "join", "busy", "kicked"].includes(v.phase)){
     app.innerHTML = '<h2>☾ مدينة المافيا</h2>' + city() +
+      (notice ? '<p style="color:#e63946">' + esc(notice) + "</p>" : "") +
       (v.phase === "busy" ? "<p>اللعبة جارية. للعودة أدخل اسمك الأصلي مع رقم الغرفة</p>" : "") +
-      '<input id="name" maxlength="15" placeholder="اسمك">' +
+      '<input id="name" maxlength="15" placeholder="اسمك" value="' + esc(ls("nm")) + '">' +
       '<input id="code" inputmode="numeric" maxlength="6" placeholder="رقم الغرفة" value="' + esc(room) + '">' +
       '<p id="err" style="color:#ffd166"></p>' +
       '<button style="background:#e63946" onclick="enter(0)">دخول الغرفة</button>' +
-      '<button style="background:#2a9d8f" onclick="enter(1)">إنشاء غرفة جديدة</button>';
+      '<button style="background:#2a9d8f" onclick="enter(1)">إنشاء غرفة جديدة</button>' +
+      '<details style="margin-top:14px;text-align:right"><summary>❓ كيف تلعب؟</summary>' +
+      '<p>يحصل كل لاعب سراً على دور. في الليل يتحرك أصحاب الأدوار الخاصة: القاتل يقتل، والدكتور يعالج، وهكذا.<br>' +
+      'في الصباح يُعلن من خرج، ثم تتناقشون وتصوّتون لإخراج من تشكون فيه.<br>' +
+      'يفوز المواطنون إذا خرج كل القتلة، وتفوز المافيا إذا صار عددها مثل عدد الباقين أو أكثر.<br>' +
+      'أنشئ غرفة وأرسل رقمها لأصدقائك، وتحتاجون إلى 4 لاعبين على الأقل.</p></details>';
   } else {
     const old = document.getElementById("msg"), keep = old ? old.value : "", focused = old && document.activeElement === old;
     app.innerHTML = (v.title ? "<h2>" + esc(v.title) + "</h2>" : "") + (v.role ? roleCard(v) : v.art ? ART[v.art] : city(v.phase === "day" || v.phase === "vote")) +
@@ -673,7 +772,8 @@ async function poll(){
     const box = document.getElementById("msg");
     if(box){ box.value = keep; if(focused) box.focus(); }
     app.querySelectorAll("button[data-i]").forEach(el => el.onclick = () => {
-      const b = v.buttons[el.dataset.i]; send({action:b[1], value:b[2]});
+      const b = v.buttons[el.dataset.i];
+      if(b[1] === "leave") leave(); else send({action:b[1], value:b[2]});
     });
   }
 }
@@ -717,6 +817,15 @@ def new_room():
     return rooms[code]
 
 
+DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+creates = {}  # عنوان: أوقات إنشاء الغرف
+
+
+def norm_code(text):
+    """يقبل الأرقام العربية والهندية والمسافات."""
+    return "".join(ch for ch in str(text).translate(DIGITS) if ch.isdigit())[:6]
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self, body, kind="application/json"):
         data = body.encode()
@@ -731,49 +840,72 @@ class Handler(BaseHTTPRequestHandler):
             pass  # انقطع الهاتف قبل اكتمال الرد
 
     def do_GET(self):
-        if not self.path.startswith("/state"):
-            return self.reply(PAGE, "text/html")
-        query = parse_qs(urlparse(self.path).query)
-        token, code = query.get("t", [""])[0], query.get("r", [""])[0]
-        with lock:
-            room = rooms.get(code)
-            if room:
-                room.last = time.time()
-                room.tick()
-            body = json.dumps(room.view(token) if room else HOME)
-        self.reply(body)
+        try:
+            if self.path.startswith("/health"):
+                return self.reply("ok", "text/plain")
+            if not self.path.startswith("/state"):
+                return self.reply(PAGE, "text/html")
+            query = parse_qs(urlparse(self.path).query)
+            token, code = query.get("t", [""])[0], norm_code(query.get("r", [""])[0])
+            with lock:
+                room = rooms.get(code)
+                if room:
+                    room.last = time.time()
+                    room.tick()
+                body = json.dumps(room.view(token) if room else HOME)
+            self.reply(body)  # الكتابة بعد تحرير القفل حتى لا يعطّل هاتف بطيء الجميع
+        except Exception:
+            traceback.print_exc()
+            self.send_error(500)
 
     def do_POST(self):
+        try:
+            self.reply(json.dumps(self.handle_post()))
+        except Exception:
+            traceback.print_exc()
+            self.send_error(500)
+
+    def handle_post(self):
         try:
             length = int(self.headers["Content-Length"])
             if length > 20000:
                 raise ValueError
             data = json.loads(self.rfile.read(length))
             token, action, value = str(data["token"]), data["action"], str(data.get("value", ""))
-            code = str(data.get("room", ""))
+            code = norm_code(data.get("room", ""))
         except (ValueError, KeyError, TypeError):
-            return self.reply("{}")
+            return {}
+        ip = (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[0].strip()
+        now = time.time()
         with lock:
             if action == "create":
+                recent = [t for t in creates.get(ip, []) if now - t < 3600]
+                if len(recent) >= 10:
+                    return {"error": "أنشأت غرفاً كثيرة، حاول بعد قليل"}
                 room = new_room()
                 if room is None:
-                    return self.reply(json.dumps({"error": "الخادم ممتلئ، حاول لاحقاً"}))
+                    return {"error": "الخادم ممتلئ، حاول لاحقاً"}
                 error = room.join(token, value)
                 if error:
                     del rooms[room.code]
-                return self.reply(json.dumps({"error": error, "code": room.code}))
+                    return {"error": error}
+                if len(creates) > 2000:
+                    creates.clear()
+                creates[ip] = recent + [now]
+                return {"error": "", "code": room.code}
             room = rooms.get(code)
-            ip = (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[0].strip()
             if room is None:
                 if too_many_fails(ip):
-                    return self.reply(json.dumps({"error": "محاولات كثيرة، انتظر عشر دقائق"}))
+                    return {"error": "محاولات كثيرة، انتظر عشر دقائق"}
                 note_fail(ip)
-                return self.reply(json.dumps({"error": "رقم الغرفة غير صحيح"}))
-            room.last = time.time()
+                return {"error": "رقم الغرفة غير صحيح"}
+            room.last = now
             if action == "join":
-                return self.reply(json.dumps({"error": room.join(token, value), "code": code}))
+                return {"error": room.join(token, value), "code": code}
             room.act(token, action, value)
-        self.reply("{}")
+            if not room.players:  # آخر لاعب غادر
+                rooms.pop(code, None)
+            return {}
 
     def log_message(self, *args):
         pass
