@@ -125,6 +125,7 @@ class Room:
         self.code, self.last = code, time.time()
         self.banned = set()  # أجهزة أخرجها المضيف
         self.seen, self.menu_phase = {}, ""
+        self.online, self.alerts = {}, []
         self.players = {}  # رمز الجهاز: الاسم (الأول هو المضيف)
         self.cfg = {"killers": 1, "sniper": False, "reveal": True, "reveal_night": True, "minutes": 3,
                     "detective": False, "jester": False, "mayor": False, "events": False,
@@ -152,17 +153,40 @@ class Room:
             if name not in self.players.values():
                 return "اللعبة بدأت بالفعل، انتظر الجولة القادمة"
             # عودة لاعب فقد جهازه: ينتقل مقعده إلى الجهاز الجديد
-            self.players = {(token if n == name else t): n for t, n in self.players.items()}
+            self.rebind(token, name)
             return ""
         if not name:
             return "اكتب اسمك أولاً"
-        if name == "لا أحد" or name in self.players.values():
+        if name in self.players.values():
+            holder = next(t for t, n in self.players.items() if n == name)
+            if time.time() - self.seen.get(holder, 0) >= 10:  # صاحب الاسم منقطع، يعود إلى مقعده
+                self.rebind(token, name)
+                return ""
             return "هذا الاسم مستخدم، اختر اسماً آخر"
+        if name == "لا أحد":
+            return "هذا الاسم غير مسموح"
         if len(self.players) >= 15:
             return "الغرفة ممتلئة"
         self.players[token] = name
         self.seen[token] = time.time()
         return ""
+
+    def presence(self):
+        """حالة اتصال كل لاعب، مع تنبيه عند الانقطاع أو العودة."""
+        now, out, state = time.time(), [], {}
+        for t, n in self.players.items():
+            on = now - self.seen.get(t, 0) < 10
+            if t in self.online and self.online[t] != on:
+                self.alerts.append((now, f"🟢 {n} عاد إلى الاتصال" if on else f"🔴 {n} انقطع اتصاله"))
+            state[t] = on
+            out.append([n, on])
+        self.online = state
+        self.alerts = [(a, text) for a, text in self.alerts if now - a < 15]
+        return out
+
+    def rebind(self, token, name):
+        self.players = {(token if n == name else t): n for t, n in self.players.items()}
+        self.seen[token] = time.time()
 
     def host_absent(self):
         """المضيف لم يتصل منذ 45 ثانية."""
@@ -219,7 +243,7 @@ class Room:
         v = {"phase": self.phase, "lines": lines, "buttons": buttons,
              "board": board, "news": self.news, "left": None,
              "secret": [], "role": None, "narrator": False, "vibrate": False,
-             "code": self.code, "input": None}
+             "code": self.code, "input": None, "presence": [], "alerts": []}
 
         def say(text, color=""):
             lines.append([text, color])
@@ -237,6 +261,14 @@ class Room:
         host = token == next(iter(self.players))
         g, c = self.game, self.cfg
         v["narrator"], v["vibrate"] = host and c["narrator"], c["vibrate"]
+        v["presence"] = self.presence()
+        v["alerts"] = [text for _, text in self.alerts]
+        if self.phase in ("role", "night"):  # من الذي يتأخر؟
+            tok = {n: t for t, n in self.players.items()}
+            waiting = [n for n in (g.roles if self.phase == "role" else g.alive) if n not in self.done]
+            if waiting:
+                say("⏳ بانتظار: " + "، ".join(("🔴 " if not self.online.get(tok.get(n), True) else "") + n
+                                              for n in waiting), "#8ecae6")
         if self.phase == "lobby":
             v["title"] = f"☾ رقم الغرفة: {self.code}"
             say(f"اللاعبون ({len(self.players)}): " + "، ".join(self.players.values()))
@@ -762,9 +794,15 @@ async function poll(){
       'يفوز المواطنون إذا خرج كل القتلة، وتفوز المافيا إذا صار عددها مثل عدد الباقين أو أكثر.<br>' +
       'أنشئ غرفة وأرسل رقمها لأصدقائك، وتحتاجون إلى 4 لاعبين على الأقل.</p></details>';
   } else {
+    const pres = v.presence || [], off = pres.filter(p => !p[1]).length;
+    const presHtml = pres.length ? "<details" + (off ? " open" : "") + ' style="margin:6px 0"><summary style="color:' +
+      (off ? "#ff6b6b" : "#8ecae6") + '">' + (off ? "🔴 " + off + " غير متصل، " : "🟢 ") + "المتصلون " + (pres.length - off) + "/" + pres.length +
+      "</summary>" + pres.map(p => '<span style="display:inline-block;margin:3px;padding:4px 10px;border-radius:12px;background:' +
+      (p[1] ? "#2a9d8f" : "#c1121f") + '">' + (p[1] ? "🟢 " : "🔴 ") + esc(p[0]) + "</span>").join("") + "</details>" : "";
+    const alertHtml = (v.alerts || []).map(a => '<p style="background:#f4a261;color:#111">' + esc(a) + "</p>").join("");
     const old = document.getElementById("msg"), keep = old ? old.value : "", focused = old && document.activeElement === old;
     app.innerHTML = (v.title ? "<h2>" + esc(v.title) + "</h2>" : "") + (v.role ? roleCard(v) : v.art ? ART[v.art] : city(v.phase === "day" || v.phase === "vote")) +
-      (v.out && v.out.role ? ART[v.out.role] : "") +
+      (v.out && v.out.role ? ART[v.out.role] : "") + alertHtml + presHtml +
       v.lines.map(l => `<p style="color:${l[1]}">${esc(l[0])}</p>`).join("") +
       v.board.map(r => `<div class="row"><b>${esc(r[0])}: ${r[1].length}</b><br>${esc(r[1].join("، "))}</div>`).join("") +
       (v.input ? '<input id="msg" maxlength="80" placeholder="' + esc(v.input) + '"><button style="background:#2a9d8f" onclick="sendMsg()">إرسال</button>' : "") +
@@ -800,7 +838,8 @@ def note_fail(ip):
     fails[ip] = (count + 1, first)
 
 HOME = {"phase": "home", "lines": [], "buttons": [], "board": [], "news": {"id": 0, "sounds": [], "say": ""},
-        "left": None, "secret": [], "role": None, "narrator": False, "vibrate": False}
+        "left": None, "secret": [], "role": None, "narrator": False, "vibrate": False,
+        "presence": [], "alerts": []}
 
 
 def new_room():
