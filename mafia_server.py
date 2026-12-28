@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 KILLER, DOCTOR, SNIPER, CITIZEN = "القاتل", "الدكتور", "القناص", "مواطن"
-DETECTIVE, JESTER, MAYOR, GUARD = "المحقق", "المهرج", "العمدة", "الحارس"
+DETECTIVE, JESTER, MAYOR, GUARD, WITNESS = "المحقق", "المهرج", "العمدة", "الحارس", "الشاهد"
 PORT = int(os.environ.get("PORT", 8000))
 ONLINE = "PORT" in os.environ  # يعمل على منصة سحابية
 PAGES = [("roles", "🎭 الأدوار"), ("rules", "📜 القواعد"), ("fun", "✨ التجربة والتسلية"),
@@ -20,22 +20,38 @@ PAGES = [("roles", "🎭 الأدوار"), ("rules", "📜 القواعد"), ("f
 TOGGLES = {
     "roles": [("killers", "عدد القتلة"), ("doctor", "الدكتور"), ("sniper", "القناص"),
               ("detective", "المحقق"), ("jester", "المهرج"), ("mayor", "العمدة"),
-              ("guard", "الحارس")],
+              ("guard", "الحارس"),
+              ("witness", "الشاهد"), ("lovers", "العاشقان (ارتباط سري)")],
     "rules": [("reveal_night", "كشف دور من يخرج ليلاً"), ("reveal", "كشف دور من يخرج بالتصويت"),
               ("minutes", "دقائق النقاش"), ("events", "أحداث ليلية عشوائية"),
               ("secret_vote", "تصويت سري"), ("night_timer", "مؤقت الليل"),
-              ("last_words", "كلمة أخيرة للخارج"), ("revive", "إحياء الدكتور (مرة)")],
+              ("last_words", "كلمة أخيرة للخارج"), ("revive", "إحياء الدكتور (مرة)"),
+              ("vote_count", "عدّ تنازلي بعد تصويت الجميع"), ("court", "المحكمة (دفاع ثم تصويت نهائي)")],
     "fun": [("narrator", "الراوي الصوتي (جهاز المضيف)"), ("vibrate", "الاهتزاز"),
             ("questions", "أسئلة للنقاش"), ("scoring", "النقاط والترتيب"),
-            ("killer_chat", "دردشة القتلة السرية")],
+            ("killer_chat", "دردشة القتلة السرية"), ("story", "صباح بقصة درامية"),
+            ("effects", "مؤثرات الليل والنهار"), ("tips", "تلميحات للمبتدئين")],
 }
+PLACES = ["السوق القديم", "الجسر", "المستشفى", "الميناء", "حديقة المدينة", "محطة القطار", "المخبز"]
+STORY_KILL = ["وُجد {n} في {p} عند الفجر، ولا أثر للقاتل.", "سُمع صراخ قرب {p}، وصباحاً تبيّن أن {n} لم يعد بيننا.",
+              "اختفى {n} في عتمة {p}... ولم يعد.", "استيقظت المدينة على خبر مقتل {n} عند {p}."]
+STORY_SAVE = ["جُرح أحدهم قرب {p}، لكن الإنقاذ وصل في اللحظة الأخيرة.",
+              "حاول القاتل الليلة في {p}، لكن أحداً كان يحمي الضحية."]
+STORY_QUIET = ["مرّت ليلة هادئة على غير العادة، وهذا ما يثير الريبة.", "لم يُسمع قرب {p} إلا صوت الريح."]
+TIPS = {"role": "اضغط على بطاقتك لتعرف دورك، ثم اضغط «عرفت دوري».",
+        "night": "كل لاعب حي يختار هدفاً. أصحاب الأدوار العادية يختارون شكلياً حتى لا ينكشف أحد.",
+        "day": "ناقشوا من تشكّون فيه، ثم يبدأ المضيف التصويت.",
+        "vote": "اختر من تريد إخراجه، ويمكنك تغيير صوتك قبل الإغلاق.",
+        "defense": "المتهم يدافع عن نفسه ثم يصوّت الجميع على إخراجه.",
+        "confirm": "صوّتوا: إخراج المتهم أم إبقاؤه.",
+        "result": "هذه نتيجة التصويت، يتابع المضيف إلى الليلة التالية."}
 QUESTIONS = ["من برأيك أكثر شخص هادئ أكثر من اللازم؟", "من غيّر كلامه الليلة الماضية؟",
              "من تثق به أكثر ولماذا؟", "من لم يتكلم بعد؟ اسمعوه!", "من يتهم الآخرين بسرعة؟",
              "لو كنت القاتل فمن تتجنّب قتله؟", "من كان متحمساً أكثر مما ينبغي؟",
              "من تشك فيه الآن، قل السبب في جملة واحدة"]
 
 class Game:
-    def __init__(self, names, killers, sniper, extras=(), doctor=True):
+    def __init__(self, names, killers, sniper, extras=(), doctor=True, lovers=False):
         roles = [KILLER] * killers + ([DOCTOR] if doctor else []) + ([SNIPER] if sniper else [])
         for extra in extras:  # يبقى مواطن واحد على الأقل
             if len(roles) < len(names) - 1:
@@ -43,6 +59,10 @@ class Game:
         roles += [CITIZEN] * (len(names) - len(roles))
         random.shuffle(roles)
         self.roles = dict(zip(names, roles))
+        self.lovers, self.love_deaths, self.witness_used, self.look = {}, [], False, None
+        if lovers and len(names) >= 5:  # عاشقان سريان، إذا خرج أحدهما لحق به الآخر
+            a, b = random.sample(names, 2)
+            self.lovers = {a: b, b: a}
         self.alive = list(names)
         self.night = 0
         self.last_saved = None
@@ -57,7 +77,7 @@ class Game:
 
     def start_night(self):
         self.night += 1
-        self.kill = self.save = self.shot = self.probe = self.guard = self.revive = None
+        self.kill = self.save = self.shot = self.probe = self.guard = self.revive = self.look = None
         self.silences = {}  # المُسكِت: ضحيته
 
     def killers(self):
@@ -77,6 +97,7 @@ class Game:
 
     def resolve_night(self):
         """يعيد (الخارجين، المُسكَتين، هل نجح العلاج)."""
+        self.love_deaths = []
         self.last_saved, self.last_guard = self.save, self.guard
         if self.event == "storm":
             self.save = None
@@ -98,6 +119,11 @@ class Game:
             self.verdicts[who] = f"{target} {'من المافيا' if bad else 'بريء'}"
             if bad:
                 self.stats["found"] = who
+        if self.look:
+            who, target = self.look
+            self.verdicts[who] = f"{target} هو {self.roles[target]}"
+            self.witness_used = True
+        out = self.with_lover(out)
         self.remove(out)
         self.revived = None
         if self.revive and self.revive not in self.alive and not self.revive_used:
@@ -108,6 +134,15 @@ class Game:
         self.log.append(f"الليلة {self.night}: خرج {'، '.join(out) or 'لا أحد'}"
                         + (" (نجح العلاج)" if saved else ""))
         return out, quiet, saved
+
+    def with_lover(self, names):
+        out = list(names)
+        for n in names:
+            partner = self.lovers.get(n)
+            if partner and partner in self.alive and partner not in out:
+                out.append(partner)
+                self.love_deaths.append(f"💔 {partner} لحق بحبيبه {n}")
+        return out
 
     def winner(self):
         if self.override:
@@ -131,7 +166,9 @@ class Room:
                     "detective": False, "jester": False, "mayor": False, "events": False,
                     "secret_vote": False, "night_timer": 0, "narrator": False,
                     "vibrate": True, "questions": False, "scoring": True, "doctor": True,
-                    "guard": False, "last_words": False, "revive": False, "killer_chat": False}
+                    "guard": False, "last_words": False, "revive": False, "killer_chat": False,
+                    "witness": False, "lovers": False, "vote_count": 0, "court": False,
+                    "story": True, "effects": True, "tips": False}
         self.news = {"id": 0, "sounds": [], "say": ""}
         self.scores = {}
         self.reset()
@@ -141,6 +178,9 @@ class Room:
         self.report, self.deadline, self.out = [], 0, None
         self.night_deadline, self.question, self.scored, self.page = 0, "", False, "main"
         self.menu = False
+        self.candidate, self.pending, self.cvotes = "", "", {}
+        self.vote_deadline = self.court_deadline = 0
+        self.curfew = False
 
     def join(self, token, value):
         """يعيد نص الخطأ، أو "" عند النجاح."""
@@ -212,12 +252,14 @@ class Room:
         if self.page != "main":
             if in_game and self.page == "roles":
                 say("تغيير الأدوار يسري على الجولة القادمة", "#f4a261")
+            if self.page == "roles":
+                btn("✨ توزيع مقترح لعدد اللاعبين", "preset", "", "#2a9d8f")
             for key, label in TOGGLES[self.page]:
                 val = c[key]
                 if isinstance(val, bool):
                     shown = "نعم" if val else "لا"
                 else:
-                    shown = (f"{val} ث" if val else "بلا") if key == "night_timer" else str(val)
+                    shown = (f"{val} ث" if val else "بلا") if key in ("night_timer", "vote_count") else str(val)
                 btn(f"{label}: {shown}", "cfg", key)
             btn("رجوع", "page", "main", "#6c757d")
             return
@@ -243,7 +285,8 @@ class Room:
         v = {"phase": self.phase, "lines": lines, "buttons": buttons,
              "board": board, "news": self.news, "left": None,
              "secret": [], "role": None, "narrator": False, "vibrate": False,
-             "code": self.code, "input": None, "presence": [], "alerts": []}
+             "code": self.code, "input": None, "presence": [], "alerts": [],
+             "dead": False, "fx": False, "tip": ""}
 
         def say(text, color=""):
             lines.append([text, color])
@@ -263,6 +306,9 @@ class Room:
         v["narrator"], v["vibrate"] = host and c["narrator"], c["vibrate"]
         v["presence"] = self.presence()
         v["alerts"] = [text for _, text in self.alerts]
+        v["fx"] = c["effects"]
+        if g and self.phase not in ("lobby", "end"):
+            v["dead"] = name not in g.alive
         if self.phase in ("role", "night"):  # من الذي يتأخر؟
             tok = {n: t for t, n in self.players.items()}
             waiting = [n for n in (g.roles if self.phase == "role" else g.alive) if n not in self.done]
@@ -301,8 +347,10 @@ class Room:
                 v["secret"].append("مهمتك: " + ("المنفّذ (تقتل)" if name == g.main else "المُسكِت"))
                 if mates:
                     v["secret"].append("شركاؤك: " + "، ".join(mates))
-            if role == DETECTIVE and alive and name in g.verdicts:
+            if role in (DETECTIVE, WITNESS) and alive and name in g.verdicts:
                 v["secret"].append("آخر تحقيق: " + g.verdicts[name])
+            if name in g.lovers and alive:
+                v["secret"].append("❤ حبيبك السري: " + g.lovers[name])
         if self.phase == "end":
             say(g.winner(), "#ffd166")
             for n, r in g.roles.items():
@@ -346,6 +394,10 @@ class Room:
                 say("🔍 من تتحقق منه؟")
                 for n in others:
                     btn(n, "probe", n)
+            elif role == WITNESS and not g.witness_used:
+                say("👁 اكشف دور لاعب (مرة واحدة)")
+                for n in others:
+                    btn(n, "look", n)
             elif role == GUARD:
                 say("🛡 من تحمي؟ (يُصدّ القتل ولا يُسكَت)")
                 for n in g.alive:
@@ -384,7 +436,7 @@ class Room:
                 say(f"👥 الأحياء ({len(g.alive)}): " + "، ".join(g.alive), "#8ecae6")
                 if c["questions"] and self.question:
                     say("💬 " + self.question, "#8ecae6")
-                if c["minutes"]:
+                if c["minutes"] and not self.curfew:
                     v["left"] = max(0, int(self.deadline - time.time()))
                 if host:
                     btn("ابدأ التصويت", "open", color="#e63946")
@@ -400,8 +452,34 @@ class Room:
                 say(f"صوّت {len(self.votes)} من {len(g.alive)}")
                 if len(self.votes) >= len(g.alive):
                     say("✅ صوّت الجميع، يمكن للمضيف إغلاق التصويت", "#ffd166")
+                    if self.vote_deadline:
+                        v["left"] = max(0, int(self.vote_deadline - time.time()))
+                        say("⏱ يُغلق التصويت تلقائياً عند انتهاء العدّ", "#ffd166")
                 if host:
                     btn("إغلاق التصويت", "close", color="#f4a261")
+            elif self.phase == "defense":
+                say(f"⚖ المحكمة: {self.candidate} يدافع عن نفسه", "#ffd166")
+                v["left"] = max(0, int(self.court_deadline - time.time()))
+                if host:
+                    btn("ابدأ التصويت النهائي", "confirm_open", color="#e63946")
+            elif self.phase == "confirm":
+                say(f"⚖ هل يُخرَج {self.candidate}؟", "#ffd166")
+                if alive and name != self.candidate:
+                    for val, lab in (("yes", f"⚖ إخراج {self.candidate}"), ("no", "🕊 إبقاء")):
+                        mine = self.cvotes.get(name) == val
+                        btn(("✔ " if mine else "") + lab, "cvote", val, "#e63946" if mine else "#3d5a80")
+                elif name == self.candidate:
+                    say("لا يحق لك التصويت على نفسك")
+                total = len(g.alive) - 1
+                say(f"صوّت {len(self.cvotes)} من {total}")
+                if not c["secret_vote"] and self.cvotes:
+                    yes = sum(x == "yes" for x in self.cvotes.values())
+                    say(f"إخراج: {yes} | إبقاء: {len(self.cvotes) - yes}", "#8ecae6")
+                if self.vote_deadline:
+                    v["left"] = max(0, int(self.vote_deadline - time.time()))
+                    say("⏱ يُغلق التصويت تلقائياً عند انتهاء العدّ", "#ffd166")
+                if host:
+                    btn("إغلاق التصويت", "cclose", color="#f4a261")
             else:  # نتيجة التصويت أو الكلمة الأخيرة
                 if self.out:
                     v["out"] = {"name": self.out[0], "role": self.out[1]}
@@ -414,6 +492,8 @@ class Room:
                         btn("⏭ تخطي", "skip", color="#6c757d")
                 elif host:
                     btn("متابعة إلى الليل", "next", color="#e63946")
+        if c["tips"]:
+            v["tip"] = TIPS.get(self.phase, "")
         if host and self.phase != "lobby":
             if self.menu:  # الإعدادات متاحة للمضيف في أي وقت
                 lines.clear()
@@ -445,6 +525,8 @@ class Room:
                 c[value] = (c[value] + 1) % 6
             elif value == "night_timer":
                 c[value] = {0: 30, 30: 60, 60: 90}.get(c[value], 0)
+            elif value == "vote_count":
+                c[value] = {0: 5, 5: 10, 10: 30}.get(c[value], 0)
             else:
                 c[value] = not c[value]
         elif action == "start":
@@ -473,9 +555,21 @@ class Room:
             if len(self.done) == len(g.roles):
                 self.begin_night(new=False)
         elif action == "open":
-            self.phase, self.votes = "vote", {}
+            self.phase, self.votes, self.vote_deadline = "vote", {}, 0
         elif action == "vote":
             self.votes[name] = value
+            self.arm_vote_count()
+        elif action == "confirm_open":
+            self.open_confirm()
+        elif action == "cvote":
+            self.cvotes[name] = value
+            self.arm_vote_count()
+        elif action == "cclose":
+            self.close_confirm()
+        elif action == "preset":
+            n = len(self.players)
+            c.update(killers=max(1, min((n - 1) // 2, round(n / 4))), doctor=True, sniper=n >= 6,
+                     detective=n >= 7, jester=n >= 8, guard=n >= 9)
         elif action == "close":
             self.close_vote()
         elif action == "next":
@@ -505,6 +599,8 @@ class Room:
                     g.save = value
                 elif action == "probe":
                     g.probe = (name, value)
+                elif action == "look":
+                    g.look = (name, value)
                 elif action == "guard":
                     g.guard = value
                 elif action == "revive":
@@ -517,19 +613,29 @@ class Room:
 
     def morning(self):
         g, shot = self.game, self.game.shot
-        g.event = random.choice(["blackout", "storm", "rumor"]) if self.cfg["events"] and random.random() < .4 else None
+        g.event = random.choice(["blackout", "storm", "rumor", "police", "curfew"]) if self.cfg["events"] and random.random() < .4 else None
         out, quiet, saved = g.resolve_night()
         self.report = [["☀ طلع الصباح", "#ffd166"]]
+        self.curfew = g.event == "curfew"
+        if self.cfg["story"]:
+            tpl = random.choice(STORY_KILL if out else STORY_SAVE if saved else STORY_QUIET)
+            self.report.append([tpl.format(n="، ".join(out), p=random.choice(PLACES)), "#c9b8ff"])
         if shot:
             self.report.append(["دوّى صوت رصاصة!", "#e63946"])
         if saved:
             self.report.append(["✚ أُحبطت محاولة قتل!", "#2a9d8f"])
         shown = [f"{n} ({g.roles[n]})" if self.cfg["reveal_night"] else n for n in out]
         self.report.append(["خرج: " + ("، ".join(shown) or "لا أحد"), ""])
+        for text in g.love_deaths:
+            self.report.append([text, "#ff8fab"])
         if quiet:
             self.report.append(["ممنوع من الكلام: " + "، ".join(quiet), "#e63946"])
         note = {"blackout": "⚡ انقطعت الكهرباء: لا إسكات اليوم",
-                "storm": "⛈ عاصفة: لم يعمل العلاج الليلة"}.get(g.event)
+                "storm": "⛈ عاصفة: لم يعمل العلاج الليلة",
+                "curfew": "🌙 حظر تجوّل: لا نقاش اليوم، انتقلوا إلى التصويت مباشرة"}.get(g.event)
+        if g.event == "police" and g.alive:
+            p = random.choice(g.alive)
+            note = f"🚔 تفتيش الشرطة: {p} هو {g.roles[p]}"
         if g.revived:
             self.report.append([f"✨ عاد {g.revived} إلى الحياة!", "#7b2cbf"])
         if g.event == "rumor" and g.alive:
@@ -539,7 +645,8 @@ class Room:
         if note:
             self.report.append([note, "#f4a261"])
         self.question = random.choice(QUESTIONS)
-        said = "طلع الصباح. " + ("خرج " + " و".join(out) if out else "لم يخرج أحد")
+        said = "طلع الصباح. " + (self.report[1][0] if self.cfg["story"] else
+                                 ("خرج " + " و".join(out) if out else "لم يخرج أحد"))
         self.sound(*(["shot"] if shot else []), *(["kill"] if out else []),
                    *(["save"] if saved else []), say=said)
         self.deadline = time.time() + self.cfg["minutes"] * 60
@@ -551,9 +658,11 @@ class Room:
         c = self.cfg
         names = list(self.players.values())
         killers = min(c["killers"], (len(names) - 1) // 2)
-        extras = [r for k, r in (("detective", DETECTIVE), ("jester", JESTER), ("mayor", MAYOR), ("guard", GUARD)) if c[k]]
-        self.game, self.phase, self.done = Game(names, killers, c["sniper"], extras, c["doctor"]), "role", set()
+        extras = [r for k, r in (("detective", DETECTIVE), ("jester", JESTER), ("mayor", MAYOR), ("guard", GUARD), ("witness", WITNESS)) if c[k]]
+        self.game, self.phase, self.done = Game(names, killers, c["sniper"], extras, c["doctor"], c["lovers"]), "role", set()
         self.out, self.report, self.scored, self.night_deadline = None, [], False, 0
+        self.vote_deadline = self.court_deadline = 0
+        self.curfew = False
 
     def say(self, name, text):
         if not text:
@@ -577,8 +686,15 @@ class Room:
         self.morning()
 
     def tick(self):
-        if self.phase == "night" and self.night_deadline and time.time() > self.night_deadline:
+        now = time.time()
+        if self.phase == "night" and self.night_deadline and now > self.night_deadline:
             self.force_night()
+        elif self.phase == "vote" and self.vote_deadline and now > self.vote_deadline:
+            self.close_vote()
+        elif self.phase == "defense" and now > self.court_deadline:
+            self.open_confirm()
+        elif self.phase == "confirm" and self.vote_deadline and now > self.vote_deadline:
+            self.close_confirm()
 
     def finish_game(self):
         g = self.game
@@ -609,6 +725,15 @@ class Room:
             out.append(f"🕵 {best[0]} أكثر من صوّت ضد القتلة ({best[1]})")
         return out
 
+    def arm_vote_count(self):
+        """يبدأ العدّ التنازلي عندما يصوّت كل اللاعبين، ويُعاد عند تغيير أي صوت."""
+        g, c = self.game, self.cfg
+        if self.phase == "vote":
+            everyone = len(self.votes) >= len(g.alive)
+        else:
+            everyone = len(self.cvotes) >= len(g.alive) - 1
+        self.vote_deadline = time.time() + c["vote_count"] if c["vote_count"] and everyone else 0
+
     def close_vote(self):
         g = self.game
         count = {}
@@ -621,15 +746,41 @@ class Room:
         detail = "، ".join(f"{a} ← {b or 'لا أحد'}" for a, b in self.votes.items())
         if self.cfg["secret_vote"]:
             detail = "، ".join(f"{b or 'لا أحد'}: {k}" for b, k in count.items())
+        loser = top[0] if len(top) == 1 and top[0] else None
+        self.vote_deadline = 0
+        if loser and self.cfg["court"]:  # المحكمة: دفاع ثم تصويت نهائي
+            self.candidate, self.pending = loser, detail
+            self.phase, self.court_deadline = "defense", time.time() + 30
+            self.sound(say=f"{loser} يقف أمام المحكمة ليدافع عن نفسه")
+            return
+        self.finish_vote(loser, detail)
+
+    def open_confirm(self):
+        self.phase, self.cvotes, self.vote_deadline = "confirm", {}, 0
+        self.sound(say="التصويت النهائي: إخراج أم إبقاء")
+
+    def close_confirm(self):
+        yes = sum(x == "yes" for x in self.cvotes.values())
+        no = len(self.cvotes) - yes
+        detail = f"{self.pending} | الحكم: إخراج {yes} مقابل إبقاء {no}"
+        self.finish_vote(self.candidate if yes > no else None, detail)
+
+    def finish_vote(self, loser, detail):
+        g = self.game
+        self.vote_deadline = 0
         result, self.out = "تعادل أو لا أحد", None
-        if len(top) == 1 and top[0]:
-            result = f"خرج بالتصويت: {top[0]}"
-            g.remove([top[0]])
-            if g.roles[top[0]] == JESTER:
-                g.override = f"فاز المهرج {top[0]}! 🤡"
+        if loser:
+            g.love_deaths = []
+            gone = g.with_lover([loser])
+            result = f"خرج بالتصويت: {loser}"
+            g.remove(gone)
+            if g.roles[loser] == JESTER:
+                g.override = f"فاز المهرج {loser}! 🤡"
             if self.cfg["reveal"]:
-                result += f" ({g.roles[top[0]]})"
-            self.out = (top[0], g.roles[top[0]] if self.cfg["reveal"] else None)
+                result += f" ({g.roles[loser]})"
+            if g.love_deaths:
+                result += " | " + "، ".join(g.love_deaths)
+            self.out = (loser, g.roles[loser] if self.cfg["reveal"] else None)
         g.log.append(f"{result} | {detail}")
         if g.winner():
             self.finish_game()
@@ -651,11 +802,19 @@ button{color:#fff;font-weight:bold}p,.row{background:#ffffff14;border-radius:10p
 .card{border:4px solid #ffffff55;border-radius:20px;padding:12px;margin:10px 0;cursor:pointer;
 background:#ffffff14;animation:flip .5s}@keyframes flip{from{transform:rotateY(90deg)}}
 .back{border-color:#ffd166;background:repeating-linear-gradient(45deg,#3d1a5f,#3d1a5f 10px,#2b1a3f 10px,#2b1a3f 20px)}svg{max-width:100%;display:block;margin:auto}
-button{box-shadow:0 4px 0 #0005}</style>
+button{box-shadow:0 4px 0 #0005}body.fxnight::after{content:"";position:fixed;inset:0;pointer-events:none;opacity:.55;
+background:repeating-linear-gradient(105deg,transparent 0 6px,#8ecae62e 6px 7px);animation:rain .45s linear infinite}
+@keyframes rain{from{background-position:0 0}to{background-position:-14px 28px}}
+body.fxday{background:linear-gradient(#1d3557,#5c3d2e 70%,#c9a66b)}
+body.urgent{animation:alarm 1s infinite}@keyframes alarm{50%{background:#5a0f1b}}
+body.dead{filter:grayscale(1) brightness(.85)}
+textarea{font:16px Cairo,Tahoma,sans-serif}
+</style>
 <div id="net" style="display:none;background:#c1121f;color:#fff;padding:6px;position:sticky;top:0;z-index:9">⚠ انقطع الاتصال، نحاول من جديد...</div><div id="clock"></div><div id="app"></div><script>
 let token = sessionStorage.getItem("t") || Math.random().toString(36).slice(2);
 sessionStorage.setItem("t", token);
 let room = sessionStorage.getItem("r") || "", notice = "", pollSeq = 0, applied = 0, netFail = 0, wl = null;
+let lastLeft = null, wasDead = null, nbOpen = false;
 function ls(k){ try { return localStorage.getItem(k) || ""; } catch(e) { return ""; } }
 async function keepAwake(){  // يمنع انطفاء الشاشة أثناء اللعب
   try { if(navigator.wakeLock && !wl){ wl = await navigator.wakeLock.request("screen"); wl.addEventListener("release", () => { wl = null; }); } } catch(e) {}
@@ -675,11 +834,12 @@ const ART = {
  [C]: person("#457b9d", `<path d="M72 50Q70 22 100 26T128 50Q115 34 72 50Z" fill="#5c3d2e"/><circle cx="90" cy="56" r="3"/>
    <circle cx="110" cy="56" r="3"/><path d="M90 68q10 8 20 0" stroke="#000" stroke-width="2" fill="none"/>`)
 };
-const T="المحقق", J="المهرج", M="العمدة", GD="الحارس";
+const T="المحقق", J="المهرج", M="العمدة", GD="الحارس", WT="الشاهد";
 ART[T] = person("#5a3e2b", `<path d="M62 44H138L120 30L110 12H90L80 30Z" fill="#8d6e4c"/><circle cx="90" cy="56" r="3"/><circle cx="116" cy="56" r="11" fill="none" stroke="#ffd166" stroke-width="3"/><path d="M124 64l14 14" stroke="#ffd166" stroke-width="4"/>`);
 ART[J] = person("#8e44ad", `<path d="M70 44L85 8L100 30L115 8L130 44Z" fill="#e63946"/><circle cx="90" cy="56" r="3"/><circle cx="110" cy="56" r="3"/><path d="M85 68q15 14 30 0" stroke="#e63946" stroke-width="3" fill="none"/><circle cx="100" cy="60" r="5" fill="#e63946"/>`);
 ART[M] = person("#b08d57", `<rect x="76" y="14" width="48" height="12" fill="#ffd166"/><path d="M76 26h48l-6 18H82Z" fill="#222"/><circle cx="90" cy="56" r="3"/><circle cx="110" cy="56" r="3"/><path d="M90 68q10 8 20 0" stroke="#000" stroke-width="2" fill="none"/>`);
 ART[GD] = person("#355070", `<path d="M68 46Q70 14 100 14T132 46Z" fill="#6d6875"/><rect x="92" y="14" width="16" height="30" fill="#b5838d"/><circle cx="90" cy="58" r="3"/><circle cx="110" cy="58" r="3"/><path d="M84 96h32v18q-16 8-32 0Z" fill="#ffd166"/>`);
+ART[WT] = person("#3a506b", `<ellipse cx="100" cy="26" rx="26" ry="14" fill="#fff"/><circle cx="100" cy="26" r="7" fill="#111"/><circle cx="90" cy="60" r="3"/><circle cx="110" cy="60" r="3"/><path d="M90 72q10 6 20 0" stroke="#000" stroke-width="2" fill="none"/>`);
 function city(day){
   let s = day ? `<circle cx="160" cy="30" r="20" fill="#ffb703"/>`
     : `<circle cx="160" cy="28" r="18" fill="#fefae0"/><circle cx="152" cy="23" r="16" fill="#111635"/>`
@@ -693,7 +853,7 @@ function city(day){
 
 let last = "", news = null, audio, flipped = false, lastPhase = "";
 const HINT = {};
-const COLORS = {[K]:"#e63946", [D]:"#2a9d8f", [S]:"#f4a261", [C]:"#8ecae6", [T]:"#c9a227", [J]:"#c77dff", [M]:"#ffd166", [GD]:"#6d9dc5"};
+const COLORS = {[K]:"#e63946", [D]:"#2a9d8f", [S]:"#f4a261", [C]:"#8ecae6", [T]:"#c9a227", [J]:"#c77dff", [M]:"#ffd166", [GD]:"#6d9dc5", [WT]:"#9d8df1"};
 function flip(){ flipped = !flipped; last = ""; poll(); }
 function roleCard(v){
   if(!flipped) return `<div class="card back" onclick="flip()"><div style="font-size:60px">؟</div>
@@ -704,7 +864,7 @@ function roleCard(v){
     ${v.secret.map(l => "<p>" + esc(l) + "</p>").join("")}<small>اضغط على البطاقة لإخفائها</small></div>`;
 }
 const esc = s => String(s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
-const TONES = {night:[196,165,131], kill:[300,220,140], save:[523,659,784,1047], shot:[60], win:[523,523,784,1047]};
+const TONES = {tick:[784], night:[196,165,131], kill:[300,220,140], save:[523,659,784,1047], shot:[60], win:[523,523,784,1047]};
 function play(names){
   if(!audio) return;
   let t = audio.currentTime;
@@ -721,7 +881,8 @@ document.addEventListener("click", () => {
 });
 Object.assign(HINT, {[K]:"اقتل المواطنين دون أن يكتشفك أحد", [D]:"عالج لاعباً كل ليلة لتنقذه",
   [S]:"رصاصة واحدة: أصب قاتلاً وإلا خرجت معه", [C]:"اكشف القتلة بالنقاش والتصويت",
-  [T]:"تحقق كل ليلة من لاعب", [J]:"أقنعهم بإخراجك فتفوز وحدك", [M]:"صوتك يُعدّ بصوتين", [GD]:"احمِ لاعباً من القتل والإسكات"});
+  [T]:"تحقق كل ليلة من لاعب", [J]:"أقنعهم بإخراجك فتفوز وحدك", [M]:"صوتك يُعدّ بصوتين", [GD]:"احمِ لاعباً من القتل والإسكات", [WT]:"اكشف دور لاعب واحد مرة واحدة"});
+function saveNb(t){ try { localStorage.setItem("nb_" + room, t); } catch(e) {} }
 function sendMsg(){
   const m = document.getElementById("msg");
   if(m.value.trim()){ send({action:"say", value:m.value}); m.value = ""; }
@@ -766,6 +927,18 @@ async function poll(){
   }
   document.getElementById("clock").textContent = v.left === null ? "" :
     Math.floor(v.left/60) + ":" + String(v.left%60).padStart(2,"0");
+  const urgent = v.left !== null && v.left > 0 && v.left <= 10;
+  if(urgent && lastLeft !== v.left){ play(["tick"]); if(v.vibrate && navigator.vibrate) navigator.vibrate(120); }
+  lastLeft = v.left;
+  const cls = [];
+  if(v.fx) cls.push(v.phase === "night" ? "fxnight" : ["day","vote","defense","confirm","result","last"].includes(v.phase) ? "fxday" : "");
+  if(v.dead) cls.push("dead");
+  if(urgent) cls.push("urgent");
+  document.body.className = cls.join(" ");
+  if(v.role){
+    if(v.dead && wasDead === false){ play(["kill"]); if(v.vibrate && navigator.vibrate) navigator.vibrate(600); }
+    wasDead = !!v.dead;
+  }
   if(news !== null && v.news.id !== news){
     play(v.news.sounds);
     if(v.vibrate && navigator.vibrate) navigator.vibrate([150,80,150]);
@@ -799,14 +972,22 @@ async function poll(){
       (off ? "#ff6b6b" : "#8ecae6") + '">' + (off ? "🔴 " + off + " غير متصل، " : "🟢 ") + "المتصلون " + (pres.length - off) + "/" + pres.length +
       "</summary>" + pres.map(p => '<span style="display:inline-block;margin:3px;padding:4px 10px;border-radius:12px;background:' +
       (p[1] ? "#2a9d8f" : "#c1121f") + '">' + (p[1] ? "🟢 " : "🔴 ") + esc(p[0]) + "</span>").join("") + "</details>" : "";
+    const deadHtml = v.dead ? '<p style="background:#2b2d42">👻 خرجت من اللعبة، أنت الآن متفرج</p>' : "";
+    const tipHtml = v.tip ? '<p style="font-size:14px;opacity:.85">💡 ' + esc(v.tip) + "</p>" : "";
+    const nbFocus = document.activeElement && document.activeElement.id === "nb";
+    const nbHtml = v.role ? '<details' + (nbOpen ? " open" : "") + ' ontoggle="nbOpen=this.open"><summary>📝 دفتري السري</summary>' +
+      '<textarea id="nb" rows="4" style="width:100%;box-sizing:border-box;border-radius:10px;padding:8px" oninput="saveNb(this.value)" ' +
+      'placeholder="دوّن شكوكك هنا، لا يراها غيرك"></textarea></details>' : "";
     const alertHtml = (v.alerts || []).map(a => '<p style="background:#f4a261;color:#111">' + esc(a) + "</p>").join("");
     const old = document.getElementById("msg"), keep = old ? old.value : "", focused = old && document.activeElement === old;
     app.innerHTML = (v.title ? "<h2>" + esc(v.title) + "</h2>" : "") + (v.role ? roleCard(v) : v.art ? ART[v.art] : city(v.phase === "day" || v.phase === "vote")) +
-      (v.out && v.out.role ? ART[v.out.role] : "") + alertHtml + presHtml +
+      (v.out && v.out.role ? ART[v.out.role] : "") + deadHtml + alertHtml + presHtml + nbHtml + tipHtml +
       v.lines.map(l => `<p style="color:${l[1]}">${esc(l[0])}</p>`).join("") +
       v.board.map(r => `<div class="row"><b>${esc(r[0])}: ${r[1].length}</b><br>${esc(r[1].join("، "))}</div>`).join("") +
       (v.input ? '<input id="msg" maxlength="80" placeholder="' + esc(v.input) + '"><button style="background:#2a9d8f" onclick="sendMsg()">إرسال</button>' : "") +
       v.buttons.map((b,i) => `<button data-i="${i}" style="background:${b[3]}">${esc(b[0])}</button>`).join("");
+    const nb = document.getElementById("nb");
+    if(nb){ nb.value = ls("nb_" + room); if(nbFocus) nb.focus(); }
     const box = document.getElementById("msg");
     if(box){ box.value = keep; if(focused) box.focus(); }
     app.querySelectorAll("button[data-i]").forEach(el => el.onclick = () => {
@@ -839,7 +1020,7 @@ def note_fail(ip):
 
 HOME = {"phase": "home", "lines": [], "buttons": [], "board": [], "news": {"id": 0, "sounds": [], "say": ""},
         "left": None, "secret": [], "role": None, "narrator": False, "vibrate": False,
-        "presence": [], "alerts": []}
+        "presence": [], "alerts": [], "dead": False, "fx": False, "tip": ""}
 
 
 def new_room():
