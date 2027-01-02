@@ -1133,8 +1133,36 @@ padding:2px 22px;box-shadow:0 6px 16px #0008;font-size:30px;font-weight:800}
 .ti .dot{position:absolute;right:-24px;top:7px;width:11px;height:11px;border-radius:50%;background:#e63946;box-shadow:0 0 8px #e63946}
 #bigbtn{position:fixed;bottom:10px;left:10px;width:auto;padding:6px 10px;z-index:45;opacity:.55;font-size:16px;border-radius:12px}
 body.big{font-size:20px}body.big button,body.big input{font-size:22px}
+#sndbtn{position:fixed;bottom:10px;left:62px;width:auto;padding:6px 10px;z-index:45;opacity:.55;font-size:16px;border-radius:12px}
+.para{position:relative;height:110px;width:260px;margin:0 auto;overflow:hidden}
+.para .pl{position:absolute;inset:0;transition:transform .25s ease-out}.para svg{display:block}
+.stage{perspective:900px;margin:10px 0}
+.tilt{transform-style:preserve-3d;transition:transform .15s ease-out}
+.c3{display:grid;transform-style:preserve-3d;transition:transform .8s cubic-bezier(.2,.8,.2,1);cursor:pointer}
+.c3.flipped{transform:rotateY(180deg)}
+.c3 .face{grid-area:1/1;backface-visibility:hidden;-webkit-backface-visibility:hidden;border:4px solid #ffffff55;border-radius:20px;
+padding:12px;box-sizing:border-box;background:#1c2541;animation:none!important;margin:0}
+.c3 .face.front{transform:rotateY(180deg)}
+.c3 .face.back{border-color:#ffd166;display:flex;flex-direction:column;align-items:center;justify-content:center;
+background:repeating-linear-gradient(45deg,#3d1a5f,#3d1a5f 10px,#2b1a3f 10px,#2b1a3f 20px);animation:slide 6s linear infinite!important}
+.c3 .face.back .qm{font-size:64px;animation:throb 2s ease-in-out infinite}
+#vig,#grain,#fog{display:none;position:fixed;pointer-events:none}
+body.fxv #vig,body.fxv #grain{display:block}body.fxnight #fog{display:block}
+#vig{inset:0;z-index:30;background:radial-gradient(ellipse at center,transparent 55%,#000b 100%)}
+body.urgent #vig{animation:heartv 1s ease-in-out infinite}
+@keyframes heartv{0%,100%{background:radial-gradient(ellipse at center,transparent 55%,#000b 100%)}15%{background:radial-gradient(ellipse at center,transparent 35%,#b0001ab3 100%)}}
+#grain{inset:-100%;width:300%;height:300%;z-index:29;opacity:.07;will-change:transform;animation:grain 1s steps(5) infinite;
+background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>")}
+@keyframes grain{0%{transform:translate(0,0)}20%{transform:translate(-3%,2%)}40%{transform:translate(2%,-3%)}60%{transform:translate(-2%,-1%)}80%{transform:translate(3%,3%)}100%{transform:translate(0,0)}}
+#fog{inset:0;z-index:-1;opacity:.55;animation:fogmove 26s ease-in-out infinite alternate;
+background:radial-gradient(ellipse at 20% 85%,#9fb3c844,transparent 50%),radial-gradient(ellipse at 80% 70%,#9fb3c833,transparent 55%)}
+@keyframes fogmove{from{transform:translateX(-6%)}to{transform:translateX(6%)}}
+.splat{position:fixed;inset:0;pointer-events:none;z-index:55;animation:splat 2.6s ease-out forwards}
+@keyframes splat{0%{transform:scale(.6);opacity:0}12%{transform:scale(1);opacity:1}100%{opacity:0;transform:translateY(40px) scale(1.04)}}
+.gavel{font-size:54px}.gavel span{display:inline-block;transform-origin:80% 90%;animation:knock 1.6s ease-in-out infinite}
+@keyframes knock{0%,60%,100%{transform:rotate(-35deg)}70%{transform:rotate(15deg)}80%{transform:rotate(-20deg)}88%{transform:rotate(10deg)}}
 </style>
-<div id="bar"><div id="net" style="display:none;background:#c1121f;color:#fff;padding:6px">⚠ انقطع الاتصال، نحاول من جديد...</div><div id="clock"></div></div><div id="app"></div><button id="bigbtn" onclick="toggleBig()">🔠</button><script>
+<div id="bar"><div id="net" style="display:none;background:#c1121f;color:#fff;padding:6px">⚠ انقطع الاتصال، نحاول من جديد...</div><div id="clock"></div></div><div id="fog"></div><div id="app"></div><div id="vig"></div><div id="grain"></div><button id="bigbtn" onclick="toggleBig()">🔠</button><button id="sndbtn" onclick="toggleSnd()">🔊</button><script>
 let token = sessionStorage.getItem("t") || Math.random().toString(36).slice(2);
 sessionStorage.setItem("t", token);
 let room = sessionStorage.getItem("r") || "", notice = "", pollSeq = 0, applied = 0, netFail = 0, wl = null;
@@ -1165,58 +1193,183 @@ ART[M] = person("#b08d57", `<rect x="76" y="14" width="48" height="12" fill="#ff
 ART[GD] = person("#355070", `<path d="M68 46Q70 14 100 14T132 46Z" fill="#6d6875"/><rect x="92" y="14" width="16" height="30" fill="#b5838d"/><circle cx="90" cy="58" r="3"/><circle cx="110" cy="58" r="3"/><path d="M84 96h32v18q-16 8-32 0Z" fill="#ffd166"/>`);
 ART[WT] = person("#3a506b", `<ellipse cx="100" cy="26" rx="26" ry="14" fill="#fff"/><circle cx="100" cy="26" r="7" fill="#111"/><circle cx="90" cy="60" r="3"/><circle cx="110" cy="60" r="3"/><path d="M90 72q10 6 20 0" stroke="#000" stroke-width="2" fill="none"/>`);
 function city(day){
-  let s = "";
+  let sky = "", far = "", near = "";
   if(day){
-    s += '<g class="rays" stroke="#ffd166" stroke-width="3" opacity=".7">' +
+    sky += '<g class="rays" stroke="#ffd166" stroke-width="3" opacity=".7">' +
       [0,45,90,135,180,225,270,315].map(a => '<line x1="160" y1="30" x2="160" y2="3" transform="rotate(' + a + ' 160 30)"/>').join("") +
       '</g><circle cx="160" cy="30" r="20" fill="#ffb703"/>' +
       '<g class="cloud" fill="#ffffffcc"><ellipse cx="40" cy="28" rx="22" ry="9"/><ellipse cx="56" cy="23" rx="15" ry="9"/></g>' +
       '<g class="cloud c2" fill="#ffffff99"><ellipse cx="100" cy="48" rx="18" ry="7"/><ellipse cx="114" cy="44" rx="12" ry="7"/></g>';
   } else {
-    s += [[20,15],[55,30],[90,10],[120,35],[185,60],[40,55],[140,14],[10,42],[75,52],[105,22]].map(([x,y],i) =>
+    sky += [[20,15],[55,30],[90,10],[120,35],[185,60],[40,55],[140,14],[10,42],[75,52],[105,22]].map(([x,y],i) =>
       '<circle class="star" cx="' + x + '" cy="' + y + '" r="1.6" fill="#fff" style="animation-delay:' + (i * 0.37) + 's"/>').join("") +
-      '<mask id="mn"><rect width="200" height="110" fill="#fff"/><circle cx="152" cy="23" r="16" fill="#000"/></mask><g class="moon"><circle cx="160" cy="28" r="18" fill="#fefae0" mask="url(#mn)"/></g>' +
+      '<mask id="mn"><rect width="200" height="110" fill="#fff"/><circle cx="152" cy="23" r="16" fill="#000"/></mask>' +
+      '<g class="moon"><circle cx="160" cy="28" r="18" fill="#fefae0" mask="url(#mn)"/></g>' +
       '<g class="cloud" fill="#ffffff14"><ellipse cx="40" cy="30" rx="26" ry="8"/><ellipse cx="62" cy="26" rx="16" ry="8"/></g>';
   }
-  [55,80,45,95,60,75,50].forEach((h,i) => {
-    s += '<rect x="' + (i * 29) + '" y="' + (110 - h) + '" width="27" height="' + h + '" fill="' + (day ? "#457b9d" : "#05070f") + '"/>';
-    for(let y = 118 - h; y < 100; y += 16) if((y + i) % 3)
-      s += '<rect class="win" x="' + (i * 29 + 8) + '" y="' + y + '" width="6" height="8" fill="#ffd166" style="animation-delay:' + (((y * 7 + i * 13) % 50) / 10) + 's"/>';
+  [38,60,34,66,44,58,40,62].forEach((h,i) => {
+    far += '<rect x="' + (i * 26 - 4) + '" y="' + (110 - h) + '" width="24" height="' + h + '" fill="' + (day ? "#7fb0cc" : "#0d1332") + '"/>';
   });
-  return svg(s, 110);
+  [55,80,45,95,60,75,50].forEach((h,i) => {
+    near += '<rect x="' + (i * 29) + '" y="' + (110 - h) + '" width="27" height="' + h + '" fill="' + (day ? "#457b9d" : "#05070f") + '"/>';
+    for(let y = 118 - h; y < 100; y += 16) if((y + i) % 3)
+      near += '<rect class="win" x="' + (i * 29 + 8) + '" y="' + y + '" width="6" height="8" fill="#ffd166" style="animation-delay:' + (((y * 7 + i * 13) % 50) / 10) + 's"/>';
+  });
+  return '<div class="para"><div class="pl">' + svg(sky, 110) + '</div><div class="pl">' + svg(far, 110) + '</div><div class="pl">' + svg(near, 110) + "</div></div>";
 }
 
 let last = "", news = null, audio, flipped = false, lastPhase = "";
 const HINT = {};
 const COLORS = {[K]:"#e63946", [D]:"#2a9d8f", [S]:"#f4a261", [C]:"#8ecae6", [T]:"#c9a227", [J]:"#c77dff", [M]:"#ffd166", [GD]:"#6d9dc5", [WT]:"#9d8df1"};
-function flip(){ flipped = !flipped; last = ""; poll(); }
+function flip(){
+  flipped = !flipped;
+  const c = document.getElementById("c3"); if(c) c.classList.toggle("flipped", flipped);
+  play(["tap"]);
+}
 function roleCard(v){
-  if(!flipped) return `<div class="card back" onclick="flip()"><div style="font-size:60px">؟</div>
-    <b>بطاقتي</b><br><small>اضغط لكشف الاسم والدور</small></div>`;
-  return `<div class="card" style="border-color:${COLORS[v.role]};box-shadow:0 0 28px ${COLORS[v.role]}66" onclick="flip()">${ART[v.role]}
-    <b>${esc(((v.avatars && v.avatars[v.me]) || "") + " " + v.me)}</b><h2 style="color:${COLORS[v.role]};font-size:34px;margin:4px">${esc(v.role)}</h2>
+  const col = COLORS[v.role];
+  return `<div class="stage"><div class="tilt"><div id="c3" class="c3${flipped ? " flipped" : ""}" onclick="flip()">
+    <div class="face back"><div class="qm">؟</div><b>بطاقتي</b><br><small>اضغط لكشف الاسم والدور</small></div>
+    <div class="face card front" style="border-color:${col};box-shadow:0 0 28px ${col}66">${ART[v.role]}
+    <b>${esc(((v.avatars && v.avatars[v.me]) || "") + " " + v.me)}</b><h2 style="color:${col};font-size:34px;margin:4px">${esc(v.role)}</h2>
     <small>${esc(HINT[v.role] || "")}</small>
-    ${v.secret.map(l => "<p>" + esc(l) + "</p>").join("")}<small>اضغط على البطاقة لإخفائها</small></div>`;
+    ${v.secret.map(l => "<p>" + esc(l) + "</p>").join("")}<small>اضغط على البطاقة لإخفائها</small></div>
+  </div></div></div>`;
 }
 const esc = s => String(s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 const TONES = {tick:[784], night:[196,165,131], kill:[300,220,140], save:[523,659,784,1047], shot:[60], win:[523,523,784,1047]};
-function play(names){
-  if(!audio) return;
-  let t = audio.currentTime;
-  names.flatMap(n => TONES[n]).forEach(f => {
-    const o = audio.createOscillator(), g = audio.createGain();
-    o.type = f < 100 ? "sawtooth" : "triangle"; o.frequency.value = f;
-    g.gain.setValueAtTime(.3, t); g.gain.exponentialRampToValueAtTime(.001, t + .3);
-    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .3); t += .25;
-  });
+let master = null, noiseBuf = null, amb = null, ambMode = "", ambWanted = "off", ambTimer = null, thunderTimer = null, curPhase = "", lastPh = "";
+const SND = () => ls("snd") || "2";  // 2 كل شيء، 1 المؤثرات فقط، 0 صامت
+function ensureMaster(){
+  if(!audio || master) return;
+  master = audio.createGain(); master.gain.value = 0.9;
+  const comp = audio.createDynamicsCompressor();
+  master.connect(comp); comp.connect(audio.destination);
+  noiseBuf = audio.createBuffer(1, audio.sampleRate * 2, audio.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for(let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
 }
-document.addEventListener("click", () => {
+function gainEnv(t, peak, attack, dur){
+  const g = audio.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  return g;
+}
+function tone(t, f0, f1, dur, vol, type, attack){
+  const o = audio.createOscillator(), g = gainEnv(t, vol, attack || 0.008, dur);
+  o.type = type || "sine"; o.frequency.setValueAtTime(f0, t);
+  if(f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.05);
+}
+function burst(t, dur, ftype, f0, f1, vol, attack, q){
+  const src = audio.createBufferSource(); src.buffer = noiseBuf;
+  const f = audio.createBiquadFilter(); f.type = ftype; f.frequency.setValueAtTime(f0, t); f.Q.value = q || 1;
+  if(f1 !== f0) f.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  const g = gainEnv(t, vol, attack || 0.003, dur);
+  src.connect(f); f.connect(g); g.connect(master); src.start(t, Math.random()); src.stop(t + dur + 0.05);
+}
+const SFX = {
+  tap:   t => { burst(t, .03, "highpass", 2500, 2500, .12); tone(t, 620, 420, .05, .06, "triangle"); },
+  heart: t => { tone(t, 75, 42, .16, .9, "sine"); tone(t + .17, 62, 38, .14, .65, "sine"); },
+  shot:  t => { burst(t, .4, "lowpass", 3800, 160, 1, .002); tone(t, 170, 38, .3, .9, "sine"); burst(t + .22, .5, "lowpass", 1400, 120, .3, .01); },
+  kill:  t => { tone(t, 110, 52, 1.5, .5, "sawtooth", .05); tone(t, 116.5, 55, 1.5, .4, "sawtooth", .05);
+                burst(t, .5, "lowpass", 500, 90, .5, .01); SFX.heart(t + .5); SFX.heart(t + 1.1); },
+  save:  t => { [880, 1175, 1568].forEach((f, i) => tone(t + i * .13, f, f, 1.3, .22, "sine")); tone(t + .45, 2637, 2637, .9, .06, "sine"); },
+  win:   t => { [523, 659, 784, 1047].forEach((f, i) => { tone(t + i * .16, f, f, .7, .2, "triangle"); tone(t + i * .16, f * 2, f * 2, .5, .05, "sine"); });
+                burst(t + .6, 1.2, "highpass", 6000, 9000, .08, .05); },
+  night: t => { tone(t, 392, 349, .45, .1, "sine", .05); tone(t + .6, 392, 330, .6, .1, "sine", .05); },
+  gavel: t => { [0, .26].forEach(d => { burst(t + d, .09, "bandpass", 1000, 700, .8, .001, 2); tone(t + d, 210, 110, .12, .7, "sine", .001); }); },
+  thunder: t => { burst(t, 2.8, "lowpass", 380, 55, .9, .4); burst(t + .9, 2, "lowpass", 250, 50, .5, .2); }
+};
+const SDUR = {shot: .6, kill: 1.6, save: 1.3, win: 1.6, night: 1, heart: .4, tap: .05, gavel: .6, thunder: 2.5};
+function play(names){
+  if(!audio || SND() === "0") return;
+  ensureMaster();
+  let t = audio.currentTime + 0.02;
+  for(const n of names){ if(SFX[n]){ SFX[n](t); t += SDUR[n] || .4; } }
+}
+function cricket(dest, t){
+  const f = 4200 + Math.random() * 600;
+  for(let i = 0; i < 3; i++){
+    const o = audio.createOscillator(), g = audio.createGain(), st = t + i * 0.045;
+    o.type = "sine"; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, st); g.gain.linearRampToValueAtTime(0.012, st + 0.01); g.gain.linearRampToValueAtTime(0.0001, st + 0.035);
+    o.connect(g); g.connect(dest); o.start(st); o.stop(st + 0.05);
+  }
+}
+function bird(dest, t){
+  const base = 1800 + Math.random() * 1600, n = 2 + Math.floor(Math.random() * 3);
+  for(let i = 0; i < n; i++){
+    const o = audio.createOscillator(), g = audio.createGain(), st = t + i * 0.14;
+    o.type = "sine"; o.frequency.setValueAtTime(base, st);
+    o.frequency.exponentialRampToValueAtTime(base * 1.5, st + 0.05); o.frequency.exponentialRampToValueAtTime(base * 1.1, st + 0.11);
+    g.gain.setValueAtTime(0.0001, st); g.gain.linearRampToValueAtTime(0.03, st + 0.02); g.gain.linearRampToValueAtTime(0.0001, st + 0.12);
+    o.connect(g); g.connect(dest); o.start(st); o.stop(st + 0.14);
+  }
+}
+function stopAmb(){
+  clearInterval(ambTimer); ambTimer = null; ambMode = "";
+  if(amb){
+    const a = amb; amb = null;
+    try { a.g.gain.setTargetAtTime(0.0001, audio.currentTime, 0.3); } catch(e) {}
+    setTimeout(() => { try { a.src.stop(); a.lfo.stop(); a.g.disconnect(); } catch(e) {} }, 1500);
+  }
+}
+function ambient(mode){
+  ambWanted = mode;
+  if(!audio || SND() !== "2"){ if(ambMode) stopAmb(); return; }
+  ensureMaster();
+  if(mode === ambMode) return;
+  stopAmb(); ambMode = mode;
+  if(mode === "off") return;
+  const g = audio.createGain(); g.gain.setValueAtTime(0.0001, audio.currentTime); g.gain.linearRampToValueAtTime(1, audio.currentTime + 1.5); g.connect(master);
+  const src = audio.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+  const f = audio.createBiquadFilter(), lvl = audio.createGain(), lfo = audio.createOscillator(), lg = audio.createGain();
+  f.type = "bandpass"; f.frequency.value = mode === "night" ? 380 : mode === "day" ? 900 : 500; f.Q.value = .5;
+  lvl.gain.value = mode === "night" ? 0.07 : mode === "day" ? 0.025 : 0.03;
+  lfo.frequency.value = 0.12; lg.gain.value = 140; lfo.connect(lg); lg.connect(f.frequency);
+  src.connect(f); f.connect(lvl); lvl.connect(g); src.start(); lfo.start();
+  amb = {g, src, lfo};
+  ambTimer = setInterval(() => {
+    if(!audio || mode !== ambMode) return;
+    const t = audio.currentTime + 0.02;
+    if(mode === "night" && Math.random() < .75) cricket(g, t);
+    else if(mode === "day" && Math.random() < .35) bird(g, t);
+  }, mode === "night" ? 160 : 900);
+}
+function thunderLoop(){
+  clearTimeout(thunderTimer);
+  thunderTimer = setTimeout(() => {
+    if(curPhase === "night" && document.body.classList.contains("fxv")){ fx("#dfe9ff"); setTimeout(() => fx("#dfe9ff"), 190); play(["thunder"]); }
+    thunderLoop();
+  }, 12000 + Math.random() * 18000);
+}
+function updSnd(){ document.getElementById("sndbtn").textContent = {"2": "🔊", "1": "🔉", "0": "🔇"}[SND()]; }
+function toggleSnd(){
+  const n = {"2": "1", "1": "0", "0": "2"}[SND()];
+  try { localStorage.setItem("snd", n); } catch(e) {}
+  updSnd(); ambient(ambWanted);
+}
+document.addEventListener("click", e => {
   audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume();
-  keepAwake();
+  ensureMaster(); keepAwake();
+  if(e.target && e.target.closest && e.target.closest("button")) play(["tap"]);
+  ambient(ambWanted);
 });
 Object.assign(HINT, {[K]:"اقتل المواطنين دون أن يكتشفك أحد", [D]:"عالج لاعباً كل ليلة لتنقذه",
   [S]:"رصاصة واحدة: أصب قاتلاً وإلا خرجت معه", [C]:"اكشف القتلة بالنقاش والتصويت",
   [T]:"تحقق كل ليلة من لاعب", [J]:"أقنعهم بإخراجك فتفوز وحدك", [M]:"صوتك يُعدّ بصوتين", [GD]:"احمِ لاعباً من القتل والإسكات", [WT]:"اكشف دور لاعب واحد مرة واحدة"});
+function splat(){
+  const d = document.createElement("div"); d.className = "splat";
+  let s = '<svg viewBox="0 0 200 200" width="100%" height="100%" preserveAspectRatio="xMidYMid slice">';
+  for(let i = 0; i < 14; i++){
+    const x = 30 + Math.random() * 140, y = 30 + Math.random() * 140, r = 4 + Math.random() * 22;
+    s += '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="#8b0000" opacity="' + (0.55 + Math.random() * 0.4) + '"/>';
+    for(let k = 0; k < 3; k++) s += '<circle cx="' + (x + (Math.random() - .5) * 40) + '" cy="' + (y + (Math.random() - .5) * 40) + '" r="' + (1 + Math.random() * 4) + '" fill="#a00000"/>';
+  }
+  d.innerHTML = s + "</svg>"; document.body.appendChild(d); setTimeout(() => d.remove(), 2600);
+}
 function fx(color){
   const d = document.createElement("div"); d.className = "flash"; d.style.background = color;
   document.body.appendChild(d); setTimeout(() => d.remove(), 900);
@@ -1256,6 +1409,24 @@ async function shareResult(){
   } catch(e) {}
 }
 if("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+function parallax(x, y){
+  document.querySelectorAll(".para .pl").forEach((l, i) => { l.style.transform = "translate(" + (x * (i + 1) * -7) + "px," + (y * (i + 1) * -3) + "px)"; });
+}
+document.addEventListener("pointermove", e => {
+  parallax(e.clientX / innerWidth - .5, e.clientY / innerHeight - .5);
+  const t = e.target.closest ? e.target.closest(".tilt") : null;
+  if(t){
+    const r = t.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5;
+    t.style.transform = "rotateX(" + (-y * 14) + "deg) rotateY(" + (x * 18) + "deg)";
+  }
+});
+document.addEventListener("pointerup", () => document.querySelectorAll(".tilt").forEach(t => { t.style.transform = ""; }));
+if(window.addEventListener) window.addEventListener("deviceorientation", e => {
+  if(e.gamma == null) return;
+  parallax(Math.max(-.5, Math.min(.5, e.gamma / 60)), Math.max(-.5, Math.min(.5, (e.beta - 45) / 90)));
+  const t = document.querySelector(".tilt");
+  if(t) t.style.transform = "rotateX(" + Math.max(-10, Math.min(10, (45 - e.beta) * .25)) + "deg) rotateY(" + Math.max(-12, Math.min(12, e.gamma * .3)) + "deg)";
+});
 function saveNb(t){ try { localStorage.setItem("nb_" + room, t); } catch(e) {} }
 function sendMsg(){
   const m = document.getElementById("msg");
@@ -1306,7 +1477,7 @@ async function poll(){
     clock.className = "on";
   }
   const urgent = v.left !== null && v.left > 0 && v.left <= 10;
-  if(urgent && lastLeft !== v.left){ play(["tick"]); if(v.vibrate && navigator.vibrate) navigator.vibrate(120); }
+  if(urgent && lastLeft !== v.left){ play(["heart"]); if(v.vibrate && navigator.vibrate) navigator.vibrate(120); }
   lastLeft = v.left;
   lastShare = v.share || lastShare;
   if(v.me_result && ls("lastrec") !== v.me_result.key) recordStats(v.me_result);
@@ -1315,7 +1486,12 @@ async function poll(){
   if(v.dead) cls.push("dead");
   if(urgent) cls.push("urgent");
   if(ls("big") === "1") cls.push("big");
+  if(v.fx) cls.push("fxv");
   document.body.className = cls.join(" ");
+  curPhase = v.phase;
+  ambient(v.phase === "night" ? "night" : ["day","vote","defense","confirm","result","last"].includes(v.phase) ? "day" : v.phase === "end" ? "off" : "lobby");
+  if(v.phase === "night" && v.fx && !thunderTimer) thunderLoop();
+  if(v.phase !== lastPh){ if(v.phase === "defense" || v.phase === "confirm") play(["gavel"]); lastPh = v.phase; }
   if(v.role){
     if(v.dead && wasDead === false){ play(["kill"]); if(v.vibrate && navigator.vibrate) navigator.vibrate(600); }
     wasDead = !!v.dead;
@@ -1323,7 +1499,7 @@ async function poll(){
   if(news !== null && v.news.id !== news){
     play(v.news.sounds);
     const sn = v.news.sounds;
-    if(sn.includes("kill")) fx("#c1121f");
+    if(sn.includes("kill")){ fx("#c1121f"); if(v.fx) splat(); }
     if(sn.includes("save")) fx("#2a9d8f");
     if(sn.includes("shot")){
       fx("#ffffff"); const a = document.getElementById("app"); a.classList.add("shake"); setTimeout(() => a.classList.remove("shake"), 600);
@@ -1336,7 +1512,7 @@ async function poll(){
   }
   news = v.news.id;
   if(v.phase !== lastPhase){ flipped = false; lastPhase = v.phase; }
-  const key = JSON.stringify({...v, left:0, f:flipped});
+  const key = JSON.stringify({...v, left:0});
   if(key === last) return;
   last = key;
   const app = document.getElementById("app");
@@ -1370,6 +1546,7 @@ async function poll(){
       (off ? "#ff6b6b" : "#8ecae6") + '">' + (off ? "🔴 " + off + " غير متصل، " : "🟢 ") + "المتصلون " + (pres.length - off) + "/" + pres.length +
       "</summary>" + pres.map(p => '<span style="display:inline-block;margin:3px;padding:4px 10px;border-radius:12px;background:' +
       (p[1] ? "#2a9d8f" : "#c1121f") + '">' + (p[1] ? "🟢 " : "🔴 ") + esc(av(p[0]) + p[0]) + "</span>").join("") + "</details>" : "";
+    const courtHtml = (v.phase === "defense" || v.phase === "confirm") ? '<div class="gavel">⚖️<span>🔨</span></div>' : "";
     const deadHtml = v.dead ? '<p style="background:#2b2d42">👻 خرجت من اللعبة، أنت الآن متفرج</p>' : "";
     const tipHtml = v.tip ? '<p style="font-size:14px;opacity:.85">💡 ' + esc(v.tip) + "</p>" : "";
     const nbFocus = document.activeElement && document.activeElement.id === "nb";
@@ -1380,7 +1557,7 @@ async function poll(){
     const alertHtml = (v.alerts || []).map(a => '<p style="background:#f4a261;color:#111">' + esc(a) + "</p>").join("");
     const old = document.getElementById("msg"), keep = old ? old.value : "", focused = old && document.activeElement === old;
     app.innerHTML = (v.title ? "<h2>" + esc(v.title) + "</h2>" : "") + (v.role ? roleCard(v) : v.art ? ART[v.art] : city(v.phase === "day" || v.phase === "vote")) +
-      (v.out && v.out.role ? ART[v.out.role] : "") + deadHtml + alertHtml + qrHtml + presHtml + nbHtml + tipHtml +
+      (v.out && v.out.role ? ART[v.out.role] : "") + courtHtml + deadHtml + alertHtml + qrHtml + presHtml + nbHtml + tipHtml +
       v.lines.map(l => `<p style="color:${l[1]}">${esc(l[0])}</p>`).join("") +
       v.board.map(r => `<div class="row"><b>${esc(av(r[0]) + r[0])}: ${r[1].length}</b><div class="bar"><i style="width:${r[1].length / Math.max(1, ...v.board.map(x => x[1].length)) * 100}%"></i></div><small>${esc(r[1].join("، "))}</small></div>`).join("") +
       tlHtml +
@@ -1396,6 +1573,7 @@ async function poll(){
     });
   }
 }
+updSnd();
 setInterval(poll, 1000); poll();
 </script></html>"""
 
